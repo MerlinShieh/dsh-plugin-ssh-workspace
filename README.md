@@ -77,8 +77,16 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
 1. **新建一个会话**（已有会话的选项不会动态出现）。
 2. 点开输入框右侧原来显示 **本机** 的选项，选择刚发现的 SSH 主机或手动添加的主机。
 3. 在弹出目录浏览器中，从远端用户主目录开始选择项目目录并点 **打开**。
-4. 发送任务后，支持执行主机的工具（`read`、`write`、`edit`、`apply_patch`、`glob`、`grep`、`bash` / `pwsh`、`run_code` 等）在选定远端目录中运行；会话面板 **环境** 分栏显示当前执行主机与目录。
+4. 发送任务后，支持执行主机的工具（`read`、`write`、`edit`、`apply_patch`、`glob`、`grep`、非持久 `bash`、`run_code` 等）在选定远端目录中运行；会话面板 **环境** 分栏显示当前执行主机与目录。**注意：`pwsh` 与持久 shell 不是远端感知工具**，详见下一节。
 5. 要回到本机，在同一选项中选择 **本机**。
+
+### 跨平台 Shell 工具的实际边界
+
+- **内置 `grep` / `glob` 不依赖本机 `grep`**：它们是 DSH 的工具，运行在远端执行守护进程里。官方 `dsh-exec-host-ssh` 会为远端平台自动准备 ripgrep（实测 macOS x64 为 `~/.cache/dsh/daemon/rg-1.18.0-darwin-x64`），因此 Windows 本机没有 `grep` / `rg` 也不影响。匹配规则、路径分隔符与大小写行为跟随远端文件系统。
+- **`bash` 工具是远端感知的，但有条件**：官方 `dsh-tool-bash` 说明，远程调用执行 `/usr/bin/env bash -c <command>`，仅支持 POSIX 远端（原生 Windows 远端报 `REMOTE_SHELL_UNSUPPORTED`）。远程调用没有流式/部分输出，只在命令结束后返回输出尾部且不写 spill 文件；超时不会转后台；有 jobs 注册表时才支持 `run_in_background`。
+- **`pwsh` 和持久 shell 只在本机运行**：官方 `dsh-tool-pwsh` 与 `dsh-tool-bash` 文档都写明，`pwsh`、`dsh-tool-bash-persistent`、`dsh-tool-pwsh-persistent` 在非本地执行主机上的调用会以 `HOST_UNSUPPORTED` 失败。Windows 上的 DSH 会话通常只给模型暴露本机 `pwsh` 工具（当前开发会话实测如此）；切到远端 macOS 后，工具列表**不会自动换成** `bash`。
+- 因此 **Windows 本机 → macOS 远端** 时：文件读写、`glob` / `grep` 搜索以及 `run_code` 可用；但如果当前 profile 只挂载了 `pwsh`，模型无法通过普通 shell 工具在远端执行命令。需要远端 shell 时，profile 必须另外提供远端感知的非持久 `bash` 工具。**当前 v0.1.0 插件只组合执行主机与主机选择链路，不会在 Windows 上自动注册 `bash` 工具**，这是已知限制，后续版本可补一个面向远端的 shell 入口。
+- 在远端 `bash` 里手写的 `grep`、`sed`、`awk`、`find` 等是**远端操作系统里的程序**，遵循远端方言：macOS 自带 BSD `grep` / `sed`，与 GNU 版本在部分参数上不同（例如 BSD `grep` 通常没有 `-P`）。Windows 的 PowerShell cmdlet 与 `findstr` 不能直接用于远端；优先用 DSH 的 `grep` / `glob` 工具或可移植的 POSIX 写法。
 
 ## 连接检测与校验流程
 
@@ -118,7 +126,7 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
 ## 已知限制
 
 - **仅验证了 POSIX 远端**（macOS / Linux）。官方执行主机组件支持原生 Windows 远端 PowerShell 场景，但本插件的探测命令与校验流程针对 POSIX shell，Windows 远端尚未验证。
-- **文件树、终端、diff 面板仍显示本机内容**；会话日志、模型与 Web 界面始终在本机。只有支持执行主机的工具会运行在远端；其他工具以 `HOST_UNSUPPORTED` 失败，可切回本机。
+- **文件树、终端、diff 面板仍显示本机内容**；会话日志、模型与 Web 界面始终在本机。只有支持执行主机的工具会运行在远端；`pwsh`、持久 shell 与其他非远端感知工具以 `HOST_UNSUPPORTED` 失败，可切回本机（Windows 到 macOS 的 shell 限制见上文「跨平台 Shell 工具的实际边界」）。
 - 每个会话只在一台执行主机上运行；用过 worktree 插件的会话不能再切换主机；子 Agent 从本机开始。
 - 在**工作区内修改**或**仅可查看**权限模式下，远端需要可用的沙箱运行器（Linux 上如 `bwrap`），否则远端命令会失败；**完全权限**才能无约束运行。实测 macOS 远端报告的 `sandbox.runners` 为空，因此在该主机上跑远端命令需使用完全权限（由用户决定）；文件工具仍受守护进程自身路径约束。
 - 手动主机在新建会话选项中显示为别名（默认由主机名生成）；当前不能在界面里编辑已保存的手动主机，请删除后重新添加。

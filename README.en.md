@@ -77,8 +77,16 @@ Arbitrary flags are not accepted inline (e.g. `-x` gives a clear error). Put adv
 1. **Create a new session** (existing sessions do not gain the option retroactively).
 2. Open the option that showed **Local machine** on the right of the composer; choose the discovered or manual host.
 3. In the directory browser starting at the remote user's home, pick the project directory and click **Open**.
-4. Execution-host-aware tools (`read`, `write`, `edit`, `apply_patch`, `glob`, `grep`, `bash`/`pwsh`, `run_code`, ...) now run in that remote directory. The **Environment** section in the session panel shows the current host and directory.
+4. Execution-host-aware tools (`read`, `write`, `edit`, `apply_patch`, `glob`, `grep`, non-persistent `bash`, `run_code`, ...) now run in that remote directory. The **Environment** section in the session panel shows the current host and directory. **`pwsh` and persistent shells are not remote-aware**; see the next section.
 5. Choose **Local machine** in the same option to return to the local host.
+
+### Cross-platform shell tool boundaries
+
+- **Built-in `grep` / `glob` do not depend on a local `grep`**: they are DSH tools executed by the remote daemon. Official `dsh-exec-host-ssh` provisions ripgrep for the remote platform (observed on macOS x64 as `~/.cache/dsh/daemon/rg-1.18.0-darwin-x64`), so a Windows host without `grep`/`rg` still works. Matching rules, path separators and case behaviour follow the remote filesystem.
+- **`bash` is remote-aware, with conditions**: official `dsh-tool-bash` documents that remote calls execute `/usr/bin/env bash -c <command>` and only support POSIX destinations (native Windows destinations fail with `REMOTE_SHELL_UNSUPPORTED`). Remote calls have no streaming/partial output, return only the tail after exit and write no spill file; a timeout does not become a background job; `run_in_background` requires the jobs registry.
+- **`pwsh` and persistent shells are local-only**: official `dsh-tool-pwsh` / `dsh-tool-bash` docs state that `pwsh`, `dsh-tool-bash-persistent` and `dsh-tool-pwsh-persistent` fail with `HOST_UNSUPPORTED` on a non-local execution host. A Windows DSH session typically exposes only the local `pwsh` tool (observed in the development session); switching to a remote Mac does **not** replace it with `bash`.
+- Consequently, from Windows to a remote Mac: file edits, `glob`/`grep` search and `run_code` work, but if the profile only mounts `pwsh` the model has no plain shell tool for the remote host. Remote shell commands require a profile that also provides the remote-aware non-persistent `bash` tool. **v0.1.0 only wires the execution-host and host-selection chain; it does not add a `bash` tool on Windows.** This is a known limitation and a future version can add a remote shell entry point.
+- `grep`, `sed`, `awk`, `find`, etc. typed inside a remote `bash` command are programs of the **remote OS** and follow its dialect: macOS ships BSD `grep`/`sed`, which differ from GNU tools in some flags (BSD `grep` typically lacks `-P`). Windows PowerShell cmdlets and `findstr` do not apply remotely; prefer DSH's `grep`/`glob` tools or portable POSIX syntax.
 
 ## Connection detection and validation
 
@@ -118,7 +126,7 @@ Failures report the stage (`input`, `SSH`, `DSH execution host`, `registration`,
 ## Known limitations
 
 - **Only POSIX remotes are verified** (macOS / Linux). The official execution-host packages support native Windows PowerShell destinations, but this plugin's probe/validation targets a POSIX shell; Windows destinations are unverified.
-- **The file tree, terminals and diff panels still show local content**; session logs, the model and the Web UI stay local. Only execution-host-aware tools run remotely; others fail with `HOST_UNSUPPORTED` and can be used after switching back.
+- **The file tree, terminals and diff panels still show local content**; session logs, the model and the Web UI stay local. Only execution-host-aware tools run remotely; `pwsh`, persistent shells and other non-remote-aware tools fail with `HOST_UNSUPPORTED` and can be used after switching back (see “Cross-platform shell tool boundaries” above).
 - One execution host per session; sessions that used the worktree plugin cannot switch hosts; subagents start locally.
 - In workspace-write / read-only modes, shell commands need a sandbox runner on the remote host (e.g. `bwrap` on Linux), otherwise they fail. Full access runs unconstrained. The tested macOS host reports no sandbox runners, so remote shell commands there require full access (the user's choice); file tools remain fenced by the daemon itself.
 - Manual hosts appear in the new-session menu under their alias (derived from hostname by default). Editing a saved manual host is not supported; delete and re-add it.
