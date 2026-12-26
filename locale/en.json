@@ -1,0 +1,6 @@
+{
+	"meta": {
+		"title": "SSH remote workspaces",
+		"description": "Discovers concrete Host aliases from the current user's ~/.ssh/config (including Include). In Settings → SSH workspaces you can also add user@host[:port], an ssh:// address, or an ssh -p … -i … user@host command, test the connection first, then save it. Afterward create a session, open the Local machine option on the right side of the composer, choose the SSH host, and browse to a remote folder; file and shell tools then run on that host. Manual hosts live in a managed config under the DSH directory that Includes your original SSH config, which is never modified. Session logs, the model and the UI stay local; the file tree, terminals and diff panels still show local content. Shell commands in restricted permission modes need a sandbox runner on the remote host."
+	}
+}

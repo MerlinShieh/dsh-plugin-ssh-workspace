@@ -1,0 +1,162 @@
+# dsh-plugin-ssh-workspace
+
+[English](README.en.md) | 中文
+
+给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 加上**通用的 SSH 远程工作区**：新建会话时不再局限于本机目录，可以从当前用户的 OpenSSH 配置里动态发现主机，也可以手动输入地址或 `ssh` 命令添加主机；先测试连接，再选主机与远端项目目录。会话的文件工具、命令工具与 `run_code` 通过 SSH 在远端主机上运行，会话日志、模型与界面仍留在本机。
+
+![图标](icon.svg)
+
+## 特性
+
+| 能力 | 说明 |
+|---|---|
+| 动态读取 SSH 配置 | 自动发现当前用户 `~/.ssh/config`（含 `Include`）里的全部具体 `Host` 别名，不写死任何主机；配置变化被监视并自动热更新到新建会话菜单 |
+| 手动输入地址 | `user@host`、`user@host:端口`、`ssh://user@host:端口`、`[IPv6]:端口`、裸主机名 |
+| 手动输入命令 | `ssh -p 2222 -i ~/.ssh/id_ed25519 -l dev -J bastion -o ServerAliveInterval=30 dev@host`；支持 `-p`、`-i`、`-l`、`-J`、`-o`、`-4/-6`、`-A`、`-C` 等常用选项 |
+| 连接检测 / 校验 | 先做真实 OpenSSH 非交互探测（BatchMode，拿平台 / 架构 / 主目录 / 延迟），保存后自动走官方执行主机注册表做 DSH 守护进程级校验（会准备远端受管 Node 与守护进程） |
+| 不改用户配置 | 手动主机写入 `$DSH_HOME/dsh-plugin-ssh-workspace/ssh_config`（含 `manual-hosts.json`），托管文件以 `Include` 合并用户原配置；原文件永远不被修改 |
+| 新建会话界面 | 复用 DSH 官方实验组件的「本机」主机选项、远端目录浏览器与「环境」面板行；选择后工具路由到远端目录 |
+| 桌面版兼容 | 宿主侧自动处理 Electron 内置 V8 与官方 Node 的序列化版本差异，远端无需预装 Node、垫片或包装器 |
+
+交互模型参考了成熟方案：[Claude Desktop 的 SSH 工作阶段](https://code.claude.com/docs/zh-TW/desktop-ssh)（输入 `~/.ssh/config` 名称、`user@hostname` 或只设端口/用户/密钥的 `ssh` 命令，再 Test connection）以及 [VS Code Remote-SSH](https://code.visualstudio.com/docs/remote/ssh)（从 SSH 配置添加、验证后再连接）。
+
+## 安装
+
+> ⚠️ **装完必须启用**：`dsh plugin add` 只把包装进 profile，不会自动加入 `dsh.profile.bundles`。装好后到 **设置 → 插件** 打开 `dsh-plugin-ssh-workspace` 的开关（官方插件管理器 / `plugin_manager` 工具会替你做这一步）。
+
+### 方式一：GitHub（推荐）
+
+```bash
+dsh plugin --profile <profile> add "github:MerlinShieh/dsh-plugin-ssh-workspace"
+```
+
+### 方式二：Release tarball（离线 / 内网）
+
+```bash
+dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.1.0/dsh-plugin-ssh-workspace-0.1.0.tgz
+```
+
+### 方式三：官方桌面版（设置页）
+
+官方桌面版独占 `desktop` profile：请在 **设置 → 插件 → 添加插件** 填入上面任一种安装源（或本地目录），再打开组合包开关。也可以直接使用 `plugin_manager` 的 `install_bundle`。
+
+### 方式四：本地路径（开发迭代）
+
+```powershell
+pnpm add file:D:\path\to\dsh-plugin-ssh-workspace
+```
+
+本地 `file:` 是快照；本插件通过 `plugin_manager install_bundle` 安装时是链接目录，修改源码后到插件页停用再启用会重新加载并触发热重组合（宿主 `lib/index.js` 改动可能需要重启应用）。
+
+> npm 包尚未发布；当前公开安装方式是 GitHub 与 Release tarball。
+
+## 使用
+
+### 1. 管理主机：设置 → SSH 工作区 / SSH workspaces
+
+- **可用主机**：列出 `~/.ssh/config` 动态发现的主机（来源标记「来自 ~/.ssh/config」）与手动添加的主机（标记「手动添加」）。每台主机都有**检测连接**按钮。
+- **手动添加 SSH 主机**：输入地址或 `ssh` 命令，可选填别名（默认由主机名推导并自动去重）。点 **检测连接** 只做草稿校验、不保存；点 **保存并启用** 会先通过同样的 SSH 探测，成功后写入手动主机文件与托管配置，等待官方发现提供方注册出 `ssh-<别名>`，界面随后自动执行 DSH 执行守护进程校验。
+- **删除**（仅手动主机）：从托管配置移除；来自 `~/.ssh/config` 的主机只能通过修改原文件删除，本插件不会动它。
+- 外部编辑器修改 `~/.ssh/config` 或其 Include 文件后，主机菜单与设置列表会自动更新；也可以点「刷新列表」。
+
+示例输入：
+
+```text
+mac
+dev@build.example.com
+dev@192.168.1.20:2222
+ssh://dev@build.example.com:2200
+ssh -p 2222 -i ~/.ssh/id_ed25519 dev@build.example.com
+ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
+```
+
+不支持把任意选项直接写在输入里（例如 `-x` 会明确报错）；其他复杂选项（`ProxyCommand`、端口转发等）请写进 `~/.ssh/config` 的 Host 块，然后直接输入该别名。
+
+### 2. 创建会话
+
+1. **新建一个会话**（已有会话的选项不会动态出现）。
+2. 点开输入框右侧原来显示 **本机** 的选项，选择刚发现的 SSH 主机或手动添加的主机。
+3. 在弹出目录浏览器中，从远端用户主目录开始选择项目目录并点 **打开**。
+4. 发送任务后，支持执行主机的工具（`read`、`write`、`edit`、`apply_patch`、`glob`、`grep`、`bash` / `pwsh`、`run_code` 等）在选定远端目录中运行；会话面板 **环境** 分栏显示当前执行主机与目录。
+5. 要回到本机，在同一选项中选择 **本机**。
+
+## 连接检测与校验流程
+
+1. **解析输入（不发网络请求）**：地址与 `ssh` 命令被解析成结构化字段，只翻译成受控的 OpenSSH Host 块；原始字符串不会交给 shell 执行。别名、端口、选项名与配置值都有白名单/换行注入校验。
+2. **SSH 草稿探测**：把候选 Host 块写进临时配置（也 Include 用户配置，以便跳板别名等可用），执行真实 `ssh -F <临时配置> -T -o BatchMode=yes -o NumberOfPasswordPrompts=0 -o ConnectTimeout=… -o ConnectionAttempts=1 -- <别名> <探测命令>`，读取主机名、`uname -s/-m` 与 `$HOME`，返回延迟与远端平台；临时目录总是被清理。
+3. **保存并等待注册**：手动记录原子写入 `manual-hosts.json` 并重建托管 `ssh_config`；官方发现提供方监视到变化后，把 `ssh-<别名>` 注册进执行主机注册表。
+4. **DSH 守护进程校验**：对已注册主机调用官方 `execHosts.capabilities()`。首次会下载并校验远端受管 Node 24.22.3、安装执行守护进程与 ripgrep（可观察耗时约 3 秒），返回远端平台、主目录与沙箱能力。**只有这一步成功，界面才显示「已连接并通过 DSH 校验」。**
+
+失败分阶段给出可操作的中文说明：`输入校验`、`SSH 连接`、`DSH 执行主机校验`、`主机注册` 或 `请求`；SSH 失败分为 DNS、拒绝连接、超时、网络不可达、认证失败、主机密钥未信任/已变化、连接被远端关闭等，并展示原始 stderr（自动处理 Windows 中文系统的 GBK 输出）。
+
+### 主机密钥与认证
+
+- 使用本机 OpenSSH 客户端，认证沿用密钥、`ssh-agent`、`~/.ssh/config`、`ProxyJump` 等；**不支持密码或交互式键盘输入**（DSH 以非交互方式启动 ssh），请使用密钥或 agent。
+- 主机密钥必须已经在 `known_hosts` 中。未知主机或密钥变化会在检测时明确提示：先在终端运行一次 `ssh <别名>` 核对指纹并信任；**密钥已变化时不要贸然覆盖**，先确认远端是否重装或存在中间人风险。本版本暂未提供设置页内的首次指纹确认弹窗。
+
+## 工作原理与兼容性
+
+`cordis.patch.yml` 插入：
+
+| 行 id | 包 | 作用 |
+|---|---|---|
+| `ssh-workspace-host` | 本插件 `lib/index.js` | 设置页 API、主机解析与校验、托管配置、V8 帧兼容 |
+| `exec-host` | `@deepseek-ai/dsh-exec-host` | 执行主机注册表与远程守护进程连接 |
+| `exec-host-ssh-config` | `@deepseek-ai/dsh-exec-host-ssh-config` | 监视托管配置及用户配置，动态注册 / 移除 SSH 主机 |
+| `tool-exec-host` | `@deepseek-ai/dsh-tool-exec-host` | 把支持执行主机的工具路由到会话选定的主机与目录 |
+| `client-ui-exec-host` | `@deepseek-ai/dsh-client-ui-exec-host` | 新建会话主机选项、远端目录浏览器与环境面板行 |
+
+**Electron 与官方 Node 的 V8 兼容**：DSH Desktop 0.3.0-rc.5 的 Electron 44.11.5 内置 Node 报 `v24.22.3`，但 V8 15.2 的 `node:v8` 序列化帧头是 `ff 10`（格式 16）；官方 Node 24.22.3 / 26.13.1 的 V8 是 13.6 / 14.6，帧头为 `ff 0f`（格式 15）。执行主机协议直接序列化每帧，旧 V8 会报 `invalid or unsupported version`。`lib/v8-compat.js` 在**宿主进程**检测到原生格式 16 时把 `serialize` 输出的头字节降为 15 并 `syncBuiltinESMExports()`（宿主能原生读旧格式回包）。实测宿主生成的格式 16 载荷改头后可被官方 Node 24/26 反序列化，覆盖普通对象、数组、Map/Set、Date、Error、RegExp、ArrayBuffer/Uint8Array 等协议数据。因此**不需要**在远端部署垫片、包装器，也不需要修改 DSH 安装文件。其他原生格式不处理；未来 DSH / Node 版本变化时需要重新验证。
+
+## 安全模型
+
+- 设置页 RPC 只挂在回环（或 `webRuntime.trustedHosts` 声明的权威）Host 上，要求同源浏览器标记、`POST`、`content-type: application/json` 且请求体上限 32 KiB——与 `dsh-plugin-restart-control` 相同的防 DNS-rebinding / 跨站请求栅栏。这不是用户身份认证。
+- 插件只写入 `$DSH_HOME/dsh-plugin-ssh-workspace/` 下的两个文件；**从不读写 `~/.ssh/config`**（只把它 Include 进托管配置）。`manual-hosts.json` 不保存密码、token 或私钥内容。
+- `-o Key=Value` 作为 OpenSSH 配置交给本机 `ssh`；`ProxyCommand` 之类的选项会执行本地命令。只添加你信任的主机与选项。API 校验会拒绝换行/NUL 注入与不合法关键字、别名。
+- 删除手动主机只改托管配置，不会删除远端目录或远端 `~/.cache/dsh` 缓存。
+
+## 已知限制
+
+- **仅验证了 POSIX 远端**（macOS / Linux）。官方执行主机组件支持原生 Windows 远端 PowerShell 场景，但本插件的探测命令与校验流程针对 POSIX shell，Windows 远端尚未验证。
+- **文件树、终端、diff 面板仍显示本机内容**；会话日志、模型与 Web 界面始终在本机。只有支持执行主机的工具会运行在远端；其他工具以 `HOST_UNSUPPORTED` 失败，可切回本机。
+- 每个会话只在一台执行主机上运行；用过 worktree 插件的会话不能再切换主机；子 Agent 从本机开始。
+- 在**工作区内修改**或**仅可查看**权限模式下，远端需要可用的沙箱运行器（Linux 上如 `bwrap`），否则远端命令会失败；**完全权限**才能无约束运行。实测 macOS 远端报告的 `sandbox.runners` 为空，因此在该主机上跑远端命令需使用完全权限（由用户决定）；文件工具仍受守护进程自身路径约束。
+- 手动主机在新建会话选项中显示为别名（默认由主机名生成）；当前不能在界面里编辑已保存的手动主机，请删除后重新添加。
+- 官方执行主机组件在 DSH 0.3.0-rc.5 中仍是实验能力；宿主版本或协议升级可能要求本插件适配。
+- **未经真实点击验证的部分**：自动化验证覆盖了设置项注册、后端全流程与远端执行；桌面窗口的真实鼠标点击 / 截图未在本轮自动完成，界面呈现请以打开设置页为准。
+
+## 本次验证记录（2026-12-26）
+
+- 环境：DSH Desktop `0.3.0-rc.5`（Electron 44.11.5），本地 Windows；远端局域网 macOS x86_64（`Darwin 25.6.0`，OpenSSH 别名 `mac`）。
+- `plugin_manager install_bundle` 返回 `application: applied`；`cordis_inspect` 显示设置槽位 `settings.section` 的 `ssh-workspace`（order 65）已激活，新建会话选项 `remote-exec-host` 已激活。
+- 动态发现：宿主 `snapshot()` 返回 `reims-macos`、`mac` 两台来自 `ssh-config` 的主机（均为当前 `~/.ssh/config` 中的具体 Host）；托管配置 `ssh -F … -G mac` 正确解析出用户 merlin、主机名、端口、密钥和 `known_hosts`。
+- 有效主机校验：`testRegisteredHost('ssh-mac')` 返回 `status: ok, stage: dsh`、`platform: darwin`、主目录与沙箱能力；SSH 探测约 250 ms，守护进程校验约 3.1 s。
+- 无效主机校验：`reims-macos`（端口未监听）返回 `stage: ssh, code: refused` 及中文提示 + 原始错误；草稿 `ssh -x host` 返回 `stage: input, code: unsupported-option`；未保存任何无效记录。
+- 手动添加：草稿 `ssh -i ~/.ssh/id_ed25519 <user>@<host>` 探测成功；保存为 `ssh-ws-selftest` 后 `registered: true`，并通过 `stage: dsh` 校验；随后删除返回 `unregistered: true`，主机列表恢复为只剩两台来自 SSH 配置的主机。测试主机与临时报告已清理，当前 `manual-hosts.json` 为空。
+- 单元测试：`node --test test/*.test.mjs`，17 项全部通过。
+
+## 开发
+
+源码即产物，不需要构建步骤：
+
+```text
+lib/index.js          宿主半区：托管配置、回环 API、主机管理、两阶段校验
+lib/v8-compat.js      宿主 node:v8 序列化帧头 16 → 15 兼容处理
+lib/ssh-target.js     地址 / ssh 命令解析、别名推导、Host 块与托管配置生成
+lib/ssh-probe.js      真实 OpenSSH 探测、输出解码与错误分类
+lib/client.js         客户端 bundle（window.__ModuleLoader__.load 注册 settings.section）
+cordis.patch.yml      profile 补丁：本插件 + 官方执行主机组件
+locale/{zh,en}.json   插件元信息本地化
+test/*.test.mjs       Node 内置测试
+icon.svg              原始图标
+```
+
+```bash
+npm run check
+npm test
+npm pack --dry-run
+```
+
+## License
+
+MIT，作者 [MerlinShieh](https://github.com/MerlinShieh)。

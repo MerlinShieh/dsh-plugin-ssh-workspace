@@ -1,0 +1,97 @@
+{
+	"name": "dsh-plugin-ssh-workspace",
+	"version": "0.1.0",
+	"description": "DSH SSH 远程工作区：动态读取当前用户的 OpenSSH 配置，或手动输入地址 / ssh 命令添加主机，测试连接后即可在新建会话时选择该主机与远端目录，让文件与命令工具通过 SSH 在远端运行。SSH remote workspaces for DeepSeek Harness: discover hosts from ~/.ssh/config, add an address or ssh command, test the connection, then choose the host and remote folder when creating a session.",
+	"license": "MIT",
+	"author": "MerlinShieh",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/MerlinShieh/dsh-plugin-ssh-workspace.git"
+	},
+	"homepage": "https://github.com/MerlinShieh/dsh-plugin-ssh-workspace#readme",
+	"bugs": {
+		"url": "https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/issues"
+	},
+	"type": "module",
+	"main": "lib/index.js",
+	"exports": {
+		".": {
+			"default": "./lib/index.js"
+		},
+		"./client": {
+			"default": "./lib/client.js"
+		},
+		"./package.json": "./package.json",
+		"./locale/*.json": "./locale/*.json",
+		"./icon": "./icon.svg"
+	},
+	"icon": "./icon.svg",
+	"files": [
+		"lib",
+		"cordis.patch.yml",
+		"locale",
+		"icon.svg",
+		"README.md",
+		"README.en.md",
+		"LICENSE"
+	],
+	"keywords": [
+		"deepseek",
+		"deepseek-harness",
+		"dsh",
+		"dsh-plugin",
+		"ssh",
+		"remote",
+		"remote-development",
+		"workspace",
+		"ssh-config",
+		"远程开发"
+	],
+	"engines": {
+		"node": ">=20",
+		"dsh": "^0.3.0-rc.5"
+	},
+	"scripts": {
+		"check": "node --check lib/index.js && node --check lib/client.js && node --check lib/v8-compat.js && node --check lib/ssh-target.js && node --check lib/ssh-probe.js",
+		"test": "node --test test/*.test.mjs"
+	},
+	"dsh": {
+		"manifestVersion": 1,
+		"bundle": {
+			"patch": "./cordis.patch.yml"
+		},
+		"client": {
+			"inject": [
+				"@deepseek-ai/dsh-client-locale",
+				"@deepseek-ai/dsh-client-ui-settings",
+				"@deepseek-ai/dsh-client-ui-settings-general"
+			],
+			"platform": "web",
+			"immediately": true
+		}
+	},
+	"peerDependencies": {
+		"@deepseek-ai/cordis": "^4.2.1",
+		"@deepseek-ai/dsh-client-locale": ">=0.3.0-rc.5 <0.4.0-0",
+		"@deepseek-ai/dsh-client-ui-settings": ">=0.3.0-rc.5 <0.4.0-0",
+		"@deepseek-ai/dsh-client-ui-settings-general": ">=0.3.0-rc.5 <0.4.0-0",
+		"react": "^18.2.0"
+	},
+	"peerDependenciesMeta": {
+		"@deepseek-ai/cordis": {
+			"optional": true
+		},
+		"@deepseek-ai/dsh-client-locale": {
+			"optional": true
+		},
+		"@deepseek-ai/dsh-client-ui-settings": {
+			"optional": true
+		},
+		"@deepseek-ai/dsh-client-ui-settings-general": {
+			"optional": true
+		},
+		"react": {
+			"optional": true
+		}
+	}
+}

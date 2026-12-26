@@ -1,0 +1,19 @@
+# dsh-plugin-ssh-workspace：通用 SSH 远程工作区的组合补丁。
+# 行顺序有意安排：本插件先于 exec-host / 发现提供方加载，在模块导入时完成宿主 V8 兼容处理并
+# 创建托管 SSH 配置；随后官方组件负责执行主机注册、工具路由与新建会话界面。
+# 官方包由 DSH 安装目录解析，本插件不把它们列为运行时依赖。
+- insert:
+    - id: ssh-workspace-host
+      name: 'dsh-plugin-ssh-workspace'
+    - id: exec-host
+      name: '@deepseek-ai/dsh-exec-host'
+    - id: exec-host-ssh-config
+      name: '@deepseek-ai/dsh-exec-host-ssh-config'
+      config:
+        # 托管配置包含“用户手动添加的 Host 块 + Include 用户当前 ~/.ssh/config”。
+        # 发现提供方同时监视两者，配置或手动记录变化后自动热更新主机列表。
+        file: !!js "(process.env.DSH_HOME || ((process.env.USERPROFILE || process.env.HOME || '.') + '/.dsh')) + '/dsh-plugin-ssh-workspace/ssh_config'"
+    - id: tool-exec-host
+      name: '@deepseek-ai/dsh-tool-exec-host'
+    - id: client-ui-exec-host
+      name: '@deepseek-ai/dsh-client-ui-exec-host'
