@@ -15,5 +15,13 @@
         file: !!js "(process.env.DSH_HOME || ((process.env.USERPROFILE || process.env.HOME || '.') + '/.dsh')) + '/dsh-plugin-ssh-workspace/ssh_config'"
     - id: tool-exec-host
       name: '@deepseek-ai/dsh-tool-exec-host'
+      config:
+        # 让模型在运行时上下文看到当前选中的执行主机与目录，并允许它用 list_host / change_host。
+        allowHostSwitch: true
+    - id: ssh-workspace-bash
+      # Windows 的默认组合只给模型本机 pwsh；这里额外挂载官方 bash 工具，使选择 POSIX 远端后
+      # 有真正的 bash 入口（远端分支由官方工具执行 `/usr/bin/env bash -c …`）。POSIX 本机无需重复挂载。
+      name: '@deepseek-ai/dsh-tool-bash'
+      disabled: !!js "process.platform !== 'win32'"
     - id: client-ui-exec-host
       name: '@deepseek-ai/dsh-client-ui-exec-host'

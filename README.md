@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 中文
 
-给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 加上**通用的 SSH 远程工作区**：新建会话时不再局限于本机目录，可以从当前用户的 OpenSSH 配置里动态发现主机，也可以手动输入地址或 `ssh` 命令添加主机；先测试连接，再选主机与远端项目目录。会话的文件工具、命令工具与 `run_code` 通过 SSH 在远端主机上运行，会话日志、模型与界面仍留在本机。
+给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 加上**通用的 SSH 远程工作区**：新建会话时不再局限于本机目录，可以从当前用户的 OpenSSH 配置里动态发现主机，也可以手动输入地址或 `ssh` 命令添加主机；先测试连接，再选主机与远端项目目录。会话的文件工具、POSIX `bash` 与 `run_code` 通过 SSH 在远端主机上运行，使用**远端主机自己的 PATH、Python/venv 与工具链**；会话日志、大模型与界面仍留在本机。
 
 ![图标](icon.svg)
 
@@ -16,6 +16,7 @@
 | 连接检测 / 校验 | 先做真实 OpenSSH 非交互探测（BatchMode，拿平台 / 架构 / 主目录 / 延迟），保存后自动走官方执行主机注册表做 DSH 守护进程级校验（会准备远端受管 Node 与守护进程） |
 | 不改用户配置 | 手动主机写入 `$DSH_HOME/dsh-plugin-ssh-workspace/ssh_config`（含 `manual-hosts.json`），托管文件以 `Include` 合并用户原配置；原文件永远不被修改 |
 | 新建会话界面 | 复用 DSH 官方实验组件的「本机」主机选项、远端目录浏览器与「环境」面板行；选择后工具路由到远端目录 |
+| 远程 POSIX shell（v0.2.0） | Windows 默认只有本机 `pwsh` 时，自动补挂同一 DSH 安装里的官方 `bash` 工具：选择远端后 `bash` 在远端执行 `/usr/bin/env bash -c …`，调用的是远端 `python3`、远端 venv、远端 PATH 与 `/` 路径；模型上下文明确告知当前是远端 POSIX 主机 |
 | 桌面版兼容 | 宿主侧自动处理 Electron 内置 V8 与官方 Node 的序列化版本差异，远端无需预装 Node、垫片或包装器 |
 
 交互模型参考了成熟方案：[Claude Desktop 的 SSH 工作阶段](https://code.claude.com/docs/zh-TW/desktop-ssh)（输入 `~/.ssh/config` 名称、`user@hostname` 或只设端口/用户/密钥的 `ssh` 命令，再 Test connection）以及 [VS Code Remote-SSH](https://code.visualstudio.com/docs/remote/ssh)（从 SSH 配置添加、验证后再连接）。
@@ -33,7 +34,7 @@ dsh plugin --profile <profile> add "github:MerlinShieh/dsh-plugin-ssh-workspace"
 ### 方式二：Release tarball（离线 / 内网）
 
 ```bash
-dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.1.0/dsh-plugin-ssh-workspace-0.1.0.tgz
+dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.2.0/dsh-plugin-ssh-workspace-0.2.0.tgz
 ```
 
 ### 方式三：官方桌面版（设置页）
@@ -84,8 +85,17 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
 
 - **内置 `grep` / `glob` 不依赖本机 `grep`**：它们是 DSH 的工具，运行在远端执行守护进程里。官方 `dsh-exec-host-ssh` 会为远端平台自动准备 ripgrep（实测 macOS x64 为 `~/.cache/dsh/daemon/rg-1.18.0-darwin-x64`），因此 Windows 本机没有 `grep` / `rg` 也不影响。匹配规则、路径分隔符与大小写行为跟随远端文件系统。
 - **`bash` 工具是远端感知的，但有条件**：官方 `dsh-tool-bash` 说明，远程调用执行 `/usr/bin/env bash -c <command>`，仅支持 POSIX 远端（原生 Windows 远端报 `REMOTE_SHELL_UNSUPPORTED`）。远程调用没有流式/部分输出，只在命令结束后返回输出尾部且不写 spill 文件；超时不会转后台；有 jobs 注册表时才支持 `run_in_background`。
-- **`pwsh` 和持久 shell 只在本机运行**：官方 `dsh-tool-pwsh` 与 `dsh-tool-bash` 文档都写明，`pwsh`、`dsh-tool-bash-persistent`、`dsh-tool-pwsh-persistent` 在非本地执行主机上的调用会以 `HOST_UNSUPPORTED` 失败。Windows 上的 DSH 会话通常只给模型暴露本机 `pwsh` 工具（当前开发会话实测如此）；切到远端 macOS 后，工具列表**不会自动换成** `bash`。
-- 因此 **Windows 本机 → macOS 远端** 时：文件读写、`glob` / `grep` 搜索以及 `run_code` 可用；但如果当前 profile 只挂载了 `pwsh`，模型无法通过普通 shell 工具在远端执行命令。需要远端 shell 时，profile 必须另外提供远端感知的非持久 `bash` 工具。**当前 v0.1.0 插件只组合执行主机与主机选择链路，不会在 Windows 上自动注册 `bash` 工具**，这是已知限制，后续版本可补一个面向远端的 shell 入口。
+- **`pwsh` 和持久 shell 只在本机运行**：官方 `dsh-tool-pwsh` 与 `dsh-tool-bash` 文档都写明，`pwsh`、`dsh-tool-bash-persistent`、`dsh-tool-pwsh-persistent` 在非本地执行主机上的调用会以 `HOST_UNSUPPORTED` 失败。Windows 上的 DSH 会话通常只给模型暴露本机 `pwsh` 工具。
+- **v0.2.0 在 Windows 上自动补挂官方非持久 `bash` 工具**（来自同一 DSH 安装的 `@deepseek-ai/dsh-tool-bash`，不下载额外运行时）。插件同时启用 `tool-exec-host` 的主机上下文字段并注入远端 POSIX 提示：选择远端后，模型看到所选主机名、远端目录、远端平台语义，知道 `bash` 的 PATH、Python、venv、编译器和路径都是远端的。Windows 本机若误调 `bash`，防护会拒绝并提示使用 `pwsh`，不会把 Bash 命令交给本机 PowerShell；在远端误调 `pwsh` 也会得到明确提示。
+- 因此在 **Windows 本机 → macOS 远端** 下：
+
+  ```python
+  # 模型调用 bash；实际在远端执行，解释器与依赖都来自远端
+  bash(command="which python3 && python3 --version")
+  bash(command="/Users/me/project/.venv/bin/python -m pytest -q", workdir="/Users/me/project")
+  ```
+
+  第一行实测得到远端 `/usr/bin/python3` 与 Python 3.9.6，而不是 Windows 解释器；项目若用其他 conda/venv，直接使用远端绝对路径或先 `source` 远端环境脚本。`read`/`write`/`edit` 等文件工具的相对路径也解析在所选远端目录。
 - 在远端 `bash` 里手写的 `grep`、`sed`、`awk`、`find` 等是**远端操作系统里的程序**，遵循远端方言：macOS 自带 BSD `grep` / `sed`，与 GNU 版本在部分参数上不同（例如 BSD `grep` 通常没有 `-P`）。Windows 的 PowerShell cmdlet 与 `findstr` 不能直接用于远端；优先用 DSH 的 `grep` / `glob` 工具或可移植的 POSIX 写法。
 
 ## 连接检测与校验流程
@@ -112,7 +122,10 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
 | `exec-host` | `@deepseek-ai/dsh-exec-host` | 执行主机注册表与远程守护进程连接 |
 | `exec-host-ssh-config` | `@deepseek-ai/dsh-exec-host-ssh-config` | 监视托管配置及用户配置，动态注册 / 移除 SSH 主机 |
 | `tool-exec-host` | `@deepseek-ai/dsh-tool-exec-host` | 把支持执行主机的工具路由到会话选定的主机与目录 |
+| `ssh-workspace-bash` | `@deepseek-ai/dsh-tool-bash` | 仅在 Windows 上启用，提供远端感知的非持久 `bash` 工具及其 `bash -c` 执行语义；POSIX 主机已有该工具时不重复挂载 |
 | `client-ui-exec-host` | `@deepseek-ai/dsh-client-ui-exec-host` | 新建会话主机选项、远端目录浏览器与环境面板行 |
+
+`tool-exec-host` 打开了 `allowHostSwitch: true`：内置运行时上下文会显示当前执行主机与目录，并附带 `list_host` / `change_host`。本插件自己的 `systemPrompt.context` 进一步说明远端 POSIX 环境、PATH 与 Python/venv 均属于远端，以及 `bash` / `pwsh` 的正确使用边界。
 
 **Electron 与官方 Node 的 V8 兼容**：DSH Desktop 0.3.0-rc.5 的 Electron 44.11.5 内置 Node 报 `v24.22.3`，但 V8 15.2 的 `node:v8` 序列化帧头是 `ff 10`（格式 16）；官方 Node 24.22.3 / 26.13.1 的 V8 是 13.6 / 14.6，帧头为 `ff 0f`（格式 15）。执行主机协议直接序列化每帧，旧 V8 会报 `invalid or unsupported version`。`lib/v8-compat.js` 在**宿主进程**检测到原生格式 16 时把 `serialize` 输出的头字节降为 15 并 `syncBuiltinESMExports()`（宿主能原生读旧格式回包）。实测宿主生成的格式 16 载荷改头后可被官方 Node 24/26 反序列化，覆盖普通对象、数组、Map/Set、Date、Error、RegExp、ArrayBuffer/Uint8Array 等协议数据。因此**不需要**在远端部署垫片、包装器，也不需要修改 DSH 安装文件。其他原生格式不处理；未来 DSH / Node 版本变化时需要重新验证。
 
@@ -126,7 +139,7 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
 ## 已知限制
 
 - **仅验证了 POSIX 远端**（macOS / Linux）。官方执行主机组件支持原生 Windows 远端 PowerShell 场景，但本插件的探测命令与校验流程针对 POSIX shell，Windows 远端尚未验证。
-- **文件树、终端、diff 面板仍显示本机内容**；会话日志、模型与 Web 界面始终在本机。只有支持执行主机的工具会运行在远端；`pwsh`、持久 shell 与其他非远端感知工具以 `HOST_UNSUPPORTED` 失败，可切回本机（Windows 到 macOS 的 shell 限制见上文「跨平台 Shell 工具的实际边界」）。
+- **文件树、终端、diff 面板仍显示本机内容**；会话日志、模型与 Web 界面始终在本机。只有支持执行主机的工具会运行在远端；`pwsh`、持久 shell 与其他非远端感知工具以 `HOST_UNSUPPORTED` 失败，可切回本机。Windows 上补挂的 `bash` 只用于远端 POSIX 主机（本地调用被防护拒绝，请用 `pwsh`）。
 - 每个会话只在一台执行主机上运行；用过 worktree 插件的会话不能再切换主机；子 Agent 从本机开始。
 - 在**工作区内修改**或**仅可查看**权限模式下，远端需要可用的沙箱运行器（Linux 上如 `bwrap`），否则远端命令会失败；**完全权限**才能无约束运行。实测 macOS 远端报告的 `sandbox.runners` 为空，因此在该主机上跑远端命令需使用完全权限（由用户决定）；文件工具仍受守护进程自身路径约束。
 - 手动主机在新建会话选项中显示为别名（默认由主机名生成）；当前不能在界面里编辑已保存的手动主机，请删除后重新添加。
@@ -141,6 +154,7 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
 - 有效主机校验：`testRegisteredHost('ssh-mac')` 返回 `status: ok, stage: dsh`、`platform: darwin`、主目录与沙箱能力；SSH 探测约 250 ms，守护进程校验约 3.1 s。
 - 无效主机校验：`reims-macos`（端口未监听）返回 `stage: ssh, code: refused` 及中文提示 + 原始错误；草稿 `ssh -x host` 返回 `stage: input, code: unsupported-option`；未保存任何无效记录。
 - 手动添加：草稿 `ssh -i ~/.ssh/id_ed25519 <user>@<host>` 探测成功；保存为 `ssh-ws-selftest` 后 `registered: true`，并通过 `stage: dsh` 校验；随后删除返回 `unregistered: true`，主机列表恢复为只剩两台来自 SSH 配置的主机。测试主机与临时报告已清理，当前 `manual-hosts.json` 为空。
+- **v0.2.0 远程 shell 实测**：重载后工具表出现 `bash`、`list_host`、`change_host`；经官方 `bash` 工具定义以 `host: ssh-mac, cwd: /Users/merlin` 执行，返回 `exitCode: 0`、`PWD=/Users/merlin`、`UNAME=Darwin 25.6.0 x86_64`、`PYTHON=/usr/bin/python3`、Python 3.9.6、远端 PATH（`/Users/merlin/.openclaw/bin:/usr/bin:/bin:/usr/sbin:/sbin`），并带 `sandbox: { mode: 'danger-full-access', denied: false, remote: true }`。证明远端 Python 环境与路径生效，不经过 Windows。真实 GUI 点击尚未自动化。
 - 单元测试：`node --test test/*.test.mjs`，17 项全部通过。
 
 ## 开发

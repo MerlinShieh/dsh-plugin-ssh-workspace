@@ -2,7 +2,7 @@
 
 English | [中文](README.md)
 
-General-purpose **SSH remote workspaces** for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). When creating a session, choose a host discovered from the current user's OpenSSH configuration, or add one manually by address or `ssh` command. Test the connection first, then pick the host and a remote project directory. The session's file, shell and `run_code` tools execute on that host over SSH; session logs, the model and the UI stay local.
+General-purpose **SSH remote workspaces** for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). When creating a session, choose a host discovered from the current user's OpenSSH configuration, or add one manually by address or `ssh` command. Test the connection first, then pick the host and a remote project directory. The session's files, POSIX `bash` and `run_code` execute on that host over SSH using **that host's own PATH, Python/venv and toolchain**; session logs, the model and the UI stay local.
 
 ![Icon](icon.svg)
 
@@ -16,6 +16,7 @@ General-purpose **SSH remote workspaces** for [DeepSeek Harness](https://github.
 | Connection test / validation | First a real non-interactive OpenSSH probe (BatchMode; returns platform/arch/home/latency), then after saving the official execution-host registry performs a DSH daemon-level check (provisions managed Node and the daemon on first use) |
 | Never edits user config | Manual hosts live in `$DSH_HOME/dsh-plugin-ssh-workspace/ssh_config` (with `manual-hosts.json`). The managed file `Include`s your original config; the original is never modified |
 | New-session UI | Reuses the official experimental execution-host option, remote directory browser and Environment panel row; tools are routed to the chosen remote directory |
+| Remote POSIX shell (v0.2.0) | When Windows only exposes local `pwsh`, the plugin automatically mounts the official `bash` tool from the same DSH installation. On a selected remote host `bash` runs `/usr/bin/env bash -c …`, so `python3`, venvs, PATH and `/` paths are the remote ones; the model context explicitly marks the selected host as remote POSIX |
 | Desktop compatibility | Automatically handles the V8 serialization version gap between Electron's embedded Node and official Node, with no remote shim, wrapper or pre-installed Node |
 
 The interaction model follows mature solutions: [Claude Desktop SSH sessions](https://code.claude.com/docs/zh-TW/desktop-ssh) (enter an SSH config name, `user@hostname`, or an `ssh` command with only port/user/key settings, then Test connection) and [VS Code Remote-SSH](https://code.visualstudio.com/docs/remote/ssh) (add from SSH config, verify, then connect).
@@ -33,7 +34,7 @@ dsh plugin --profile <profile> add "github:MerlinShieh/dsh-plugin-ssh-workspace"
 ### 2. Release tarball (offline / intranet)
 
 ```bash
-dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.1.0/dsh-plugin-ssh-workspace-0.1.0.tgz
+dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.2.0/dsh-plugin-ssh-workspace-0.2.0.tgz
 ```
 
 ### 3. Official Desktop app (Settings page)
@@ -84,8 +85,17 @@ Arbitrary flags are not accepted inline (e.g. `-x` gives a clear error). Put adv
 
 - **Built-in `grep` / `glob` do not depend on a local `grep`**: they are DSH tools executed by the remote daemon. Official `dsh-exec-host-ssh` provisions ripgrep for the remote platform (observed on macOS x64 as `~/.cache/dsh/daemon/rg-1.18.0-darwin-x64`), so a Windows host without `grep`/`rg` still works. Matching rules, path separators and case behaviour follow the remote filesystem.
 - **`bash` is remote-aware, with conditions**: official `dsh-tool-bash` documents that remote calls execute `/usr/bin/env bash -c <command>` and only support POSIX destinations (native Windows destinations fail with `REMOTE_SHELL_UNSUPPORTED`). Remote calls have no streaming/partial output, return only the tail after exit and write no spill file; a timeout does not become a background job; `run_in_background` requires the jobs registry.
-- **`pwsh` and persistent shells are local-only**: official `dsh-tool-pwsh` / `dsh-tool-bash` docs state that `pwsh`, `dsh-tool-bash-persistent` and `dsh-tool-pwsh-persistent` fail with `HOST_UNSUPPORTED` on a non-local execution host. A Windows DSH session typically exposes only the local `pwsh` tool (observed in the development session); switching to a remote Mac does **not** replace it with `bash`.
-- Consequently, from Windows to a remote Mac: file edits, `glob`/`grep` search and `run_code` work, but if the profile only mounts `pwsh` the model has no plain shell tool for the remote host. Remote shell commands require a profile that also provides the remote-aware non-persistent `bash` tool. **v0.1.0 only wires the execution-host and host-selection chain; it does not add a `bash` tool on Windows.** This is a known limitation and a future version can add a remote shell entry point.
+- **`pwsh` and persistent shells are local-only**: official `dsh-tool-pwsh` / `dsh-tool-bash` docs state that `pwsh`, `dsh-tool-bash-persistent` and `dsh-tool-pwsh-persistent` fail with `HOST_UNSUPPORTED` on a non-local execution host. A Windows DSH session typically exposes only the local `pwsh` tool.
+- **v0.2.0 automatically mounts the official non-persistent `bash` tool on Windows** (from the same DSH installation, `@deepseek-ai/dsh-tool-bash`; no extra runtime is downloaded). The plugin also enables `tool-exec-host`'s host-switch context and contributes a remote POSIX prompt: on a selected remote the model sees the host name, remote directory and remote platform semantics, and knows that PATH, Python, venvs, compilers and paths belong to `bash`'s remote host. A mistaken local `bash` call on Windows is denied with advice to use `pwsh`, so Bash text is never handed to PowerShell; a remote `pwsh` call gets an equally clear denial.
+- Therefore, from Windows to a remote Mac:
+
+  ```python
+  # The model calls bash; it runs remotely with the remote interpreter and dependencies
+  bash(command="which python3 && python3 --version")
+  bash(command="/Users/me/project/.venv/bin/python -m pytest -q", workdir="/Users/me/project")
+  ```
+
+  The first command returned the remote `/usr/bin/python3` and Python 3.9.6, not a Windows interpreter. If the project uses conda or another venv, use its absolute remote path or source the remote environment first. Relative paths of `read`/`write`/`edit` also resolve in the selected remote directory.
 - `grep`, `sed`, `awk`, `find`, etc. typed inside a remote `bash` command are programs of the **remote OS** and follow its dialect: macOS ships BSD `grep`/`sed`, which differ from GNU tools in some flags (BSD `grep` typically lacks `-P`). Windows PowerShell cmdlets and `findstr` do not apply remotely; prefer DSH's `grep`/`glob` tools or portable POSIX syntax.
 
 ## Connection detection and validation
@@ -112,7 +122,10 @@ Failures report the stage (`input`, `SSH`, `DSH execution host`, `registration`,
 | `exec-host` | `@deepseek-ai/dsh-exec-host` | Execution-host registry and remote daemon connections |
 | `exec-host-ssh-config` | `@deepseek-ai/dsh-exec-host-ssh-config` | Watches managed + user configs and dynamically registers/removes SSH hosts |
 | `tool-exec-host` | `@deepseek-ai/dsh-tool-exec-host` | Routes execution-host-aware tools to the session's selected host/directory |
+| `ssh-workspace-bash` | `@deepseek-ai/dsh-tool-bash` | Enabled on Windows only; provides the remote-aware non-persistent `bash` tool and its `bash -c` semantics. Not mounted twice on POSIX hosts where it already exists |
 | `client-ui-exec-host` | `@deepseek-ai/dsh-client-ui-exec-host` | New-session host option, remote directory browser, Environment panel row |
+
+`tool-exec-host` sets `allowHostSwitch: true`: the built-in runtime context shows the selected host and directory and adds `list_host` / `change_host`. The plugin's own `systemPrompt.context` additionally explains that the remote POSIX environment, PATH and Python/venv belong to the remote host, and when to use `bash` versus `pwsh`.
 
 **Electron vs official Node V8 compatibility**: on DSH Desktop 0.3.0-rc.5, Electron 44.11.5 embeds Node reporting `v24.22.3` but V8 15.2, whose `node:v8` serialization format byte is `ff 10` (version 16). Official Node 24.22.3 / 26.13.1 use V8 13.6 / 14.6 with `ff 0f` (version 15). The execution-host protocol serializes every frame directly; older V8 rejects newer frames with `invalid or unsupported version`. When `lib/v8-compat.js` sees native format 16 on the **host**, it lowers the header of `serialize` output to 15 and calls `syncBuiltinESMExports()` (the newer host natively reads older replies). Tested: host-produced format-16 payloads with the downgraded header deserialize on official Node 24/26 for plain objects, arrays, Map/Set, Date, Error, RegExp, ArrayBuffer/Uint8Array and other protocol data. Therefore **no remote shim or wrapper is needed**, and no DSH installation file is modified. Other native formats are untouched; future DSH/Node upgrades require re-validation.
 
@@ -126,7 +139,7 @@ Failures report the stage (`input`, `SSH`, `DSH execution host`, `registration`,
 ## Known limitations
 
 - **Only POSIX remotes are verified** (macOS / Linux). The official execution-host packages support native Windows PowerShell destinations, but this plugin's probe/validation targets a POSIX shell; Windows destinations are unverified.
-- **The file tree, terminals and diff panels still show local content**; session logs, the model and the Web UI stay local. Only execution-host-aware tools run remotely; `pwsh`, persistent shells and other non-remote-aware tools fail with `HOST_UNSUPPORTED` and can be used after switching back (see “Cross-platform shell tool boundaries” above).
+- **The file tree, terminals and diff panels still show local content**; session logs, the model and the Web UI stay local. Only execution-host-aware tools run remotely; `pwsh`, persistent shells and other non-remote-aware tools fail with `HOST_UNSUPPORTED` and can be used after switching back. The `bash` tool mounted on Windows is for remote POSIX hosts only; local calls are guarded and should use `pwsh`.
 - One execution host per session; sessions that used the worktree plugin cannot switch hosts; subagents start locally.
 - In workspace-write / read-only modes, shell commands need a sandbox runner on the remote host (e.g. `bwrap` on Linux), otherwise they fail. Full access runs unconstrained. The tested macOS host reports no sandbox runners, so remote shell commands there require full access (the user's choice); file tools remain fenced by the daemon itself.
 - Manual hosts appear in the new-session menu under their alias (derived from hostname by default). Editing a saved manual host is not supported; delete and re-add it.
@@ -141,6 +154,7 @@ Failures report the stage (`input`, `SSH`, `DSH execution host`, `registration`,
 - Valid host check: `testRegisteredHost('ssh-mac')` → `status: ok, stage: dsh`, `platform: darwin`, home and sandbox capability; SSH probe ~250 ms, daemon verification ~3.1 s.
 - Invalid host checks: `reims-macos` (port not listening) → `stage: ssh, code: refused` with Chinese guidance plus raw error; draft `ssh -x host` → `stage: input, code: unsupported-option`. No invalid record was saved.
 - Manual flow: draft `ssh -i ~/.ssh/id_ed25519 <user>@<host>` succeeded; saving as `ssh-ws-selftest` returned `registered: true` and passed `stage: dsh`; deleting returned `unregistered: true` and restored only the two SSH-config hosts. The test host and temporary report were cleaned up; `manual-hosts.json` is empty now.
+- **v0.2.0 remote-shell verification**: after reload the tool list included `bash`, `list_host` and `change_host`. Invoking the official `bash` tool definition with `host: ssh-mac, cwd: /Users/merlin` returned `exitCode: 0`, `PWD=/Users/merlin`, `UNAME=Darwin 25.6.0 x86_64`, `PYTHON=/usr/bin/python3`, Python 3.9.6 and the remote PATH (`/Users/merlin/.openclaw/bin:/usr/bin:/bin:/usr/sbin:/sbin`), with `sandbox: { mode: 'danger-full-access', denied: false, remote: true }`. This proves the remote Python environment and paths are used, not Windows. Real GUI clicks are still not automated.
 - Unit tests: `node --test test/*.test.mjs`, 17 passed.
 
 ## Development
