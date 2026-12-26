@@ -34,7 +34,7 @@ dsh plugin --profile <profile> add "github:MerlinShieh/dsh-plugin-ssh-workspace"
 ### 方式二：Release tarball（离线 / 内网）
 
 ```bash
-dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.2.0/dsh-plugin-ssh-workspace-0.2.0.tgz
+dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.3.0/dsh-plugin-ssh-workspace-0.3.0.tgz
 ```
 
 ### 方式三：官方桌面版（设置页）
@@ -98,6 +98,14 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
   第一行实测得到远端 `/usr/bin/python3` 与 Python 3.9.6，而不是 Windows 解释器；项目若用其他 conda/venv，直接使用远端绝对路径或先 `source` 远端环境脚本。`read`/`write`/`edit` 等文件工具的相对路径也解析在所选远端目录。
 - 在远端 `bash` 里手写的 `grep`、`sed`、`awk`、`find` 等是**远端操作系统里的程序**，遵循远端方言：macOS 自带 BSD `grep` / `sed`，与 GNU 版本在部分参数上不同（例如 BSD `grep` 通常没有 `-P`）。Windows 的 PowerShell cmdlet 与 `findstr` 不能直接用于远端；优先用 DSH 的 `grep` / `glob` 工具或可移植的 POSIX 写法。
 
+### v0.3.0：跨系统双向支持
+
+- **平台自适应探测**：SSH 探测先运行 POSIX 命令（`printf` / `uname` / `$HOME`）；如果已连通但远端命令失败，再回退到 `powershell.exe -EncodedCommand` 探测，读取 `COMPUTERNAME`、`OSVersion`、`PROCESSOR_ARCHITECTURE`、`USERPROFILE`，识别 `win32` / x64 / arm64 / ia32。认证、DNS、拒绝连接、主机密钥与超时错误不会误触发回退。
+- **按远端平台切换模型上下文**：执行主机第一次被选中时后台调用 `capabilities()` 获取真实平台并缓存。平台为 macOS/Linux 时提示使用 `bash`、POSIX 路径与 `<venv>/bin/python`；平台为 Windows 时提示使用 `remote_powershell`、`C:\...` 路径、`$env:NAME` 与 `<venv>\Scripts\python.exe`；平台未知时在同一请求中同时说明两套规则，下一次请求即使用精确平台。不会再假设所有远端都是 POSIX。
+- **Windows 远端 PowerShell 工具**：新增 `remote_powershell`（`lib/remote-powershell.js`），在选中的 Windows 远端 daemon 中运行 `powershell.exe -NoLogo -NoProfile -NonInteractive -Command …`（不可用时回退 `pwsh.exe`）。因此 macOS/Linux 本机 → Windows 远端、Windows 本机 → 另一台 Windows 远端都有远端 shell 入口。仅支持前台执行；`workdir` 相对远端目录解析；要求会话为完全权限（Windows 远端 daemon 无沙箱 runner）；若选中的是 POSIX 远端会明确提示改用 `bash`。
+- macOS/Linux 本机 → macOS/Linux 远端继续使用 DSH 官方自带 `bash`；Windows 本机 → macOS/Linux 远端继续使用 v0.2.0 补挂的官方 `bash`。本插件在非 Windows 本机不重复挂载 `bash`。
+- **验证边界**：平台自适应探测与 macOS 回归已在本机实测通过；`remote_powershell` 已通过插件挂载与语法/测试检查，但当前环境没有可登录的 Windows OpenSSH 服务端，也未持有真实 Mac/Linux 本机用于连接 Windows 远端，因此 Windows 远端的真实握手/PowerShell 执行尚未现场实测。这是待验证项，不应视为已通过。
+
 ## 连接检测与校验流程
 
 1. **解析输入（不发网络请求）**：地址与 `ssh` 命令被解析成结构化字段，只翻译成受控的 OpenSSH Host 块；原始字符串不会交给 shell 执行。别名、端口、选项名与配置值都有白名单/换行注入校验。
@@ -125,7 +133,7 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
 | `ssh-workspace-bash` | `@deepseek-ai/dsh-tool-bash` | 仅在 Windows 上启用，提供远端感知的非持久 `bash` 工具及其 `bash -c` 执行语义；POSIX 主机已有该工具时不重复挂载 |
 | `client-ui-exec-host` | `@deepseek-ai/dsh-client-ui-exec-host` | 新建会话主机选项、远端目录浏览器与环境面板行 |
 
-`tool-exec-host` 打开了 `allowHostSwitch: true`：内置运行时上下文会显示当前执行主机与目录，并附带 `list_host` / `change_host`。本插件自己的 `systemPrompt.context` 进一步说明远端 POSIX 环境、PATH 与 Python/venv 均属于远端，以及 `bash` / `pwsh` 的正确使用边界。
+`tool-exec-host` 打开了 `allowHostSwitch: true`：内置运行时上下文会显示当前执行主机与目录，并附带 `list_host` / `change_host`。本插件自己的 `systemPrompt.context` 按远端真实平台说明 POSIX 或 Windows 的路径、PATH 与 Python/venv 规则，以及 `bash` / `remote_powershell` / 本地 `pwsh` 的正确使用边界。
 
 **Electron 与官方 Node 的 V8 兼容**：DSH Desktop 0.3.0-rc.5 的 Electron 44.11.5 内置 Node 报 `v24.22.3`，但 V8 15.2 的 `node:v8` 序列化帧头是 `ff 10`（格式 16）；官方 Node 24.22.3 / 26.13.1 的 V8 是 13.6 / 14.6，帧头为 `ff 0f`（格式 15）。执行主机协议直接序列化每帧，旧 V8 会报 `invalid or unsupported version`。`lib/v8-compat.js` 在**宿主进程**检测到原生格式 16 时把 `serialize` 输出的头字节降为 15 并 `syncBuiltinESMExports()`（宿主能原生读旧格式回包）。实测宿主生成的格式 16 载荷改头后可被官方 Node 24/26 反序列化，覆盖普通对象、数组、Map/Set、Date、Error、RegExp、ArrayBuffer/Uint8Array 等协议数据。因此**不需要**在远端部署垫片、包装器，也不需要修改 DSH 安装文件。其他原生格式不处理；未来 DSH / Node 版本变化时需要重新验证。
 
@@ -138,7 +146,7 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
 
 ## 已知限制
 
-- **仅验证了 POSIX 远端**（macOS / Linux）。官方执行主机组件支持原生 Windows 远端 PowerShell 场景，但本插件的探测命令与校验流程针对 POSIX shell，Windows 远端尚未验证。
+- **POSIX 远端已实测；Windows 远端的代码路径已实现但尚未现场实测。** 官方执行主机组件支持原生 Windows 远端 PowerShell 场景；v0.3.0 增加了自适应探测、平台上下文与 `remote_powershell` 工具，但当前环境缺少可登录的 Windows SSH 目标与 Mac/Linux 本机，需要在真实组合上继续验证握手、Node 引导与 PowerShell 执行。
 - **文件树、终端、diff 面板仍显示本机内容**；会话日志、模型与 Web 界面始终在本机。只有支持执行主机的工具会运行在远端；`pwsh`、持久 shell 与其他非远端感知工具以 `HOST_UNSUPPORTED` 失败，可切回本机。Windows 上补挂的 `bash` 只用于远端 POSIX 主机（本地调用被防护拒绝，请用 `pwsh`）。
 - 每个会话只在一台执行主机上运行；用过 worktree 插件的会话不能再切换主机；子 Agent 从本机开始。
 - 在**工作区内修改**或**仅可查看**权限模式下，远端需要可用的沙箱运行器（Linux 上如 `bwrap`），否则远端命令会失败；**完全权限**才能无约束运行。实测 macOS 远端报告的 `sandbox.runners` 为空，因此在该主机上跑远端命令需使用完全权限（由用户决定）；文件工具仍受守护进程自身路径约束。

@@ -34,7 +34,7 @@ dsh plugin --profile <profile> add "github:MerlinShieh/dsh-plugin-ssh-workspace"
 ### 2. Release tarball (offline / intranet)
 
 ```bash
-dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.2.0/dsh-plugin-ssh-workspace-0.2.0.tgz
+dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.3.0/dsh-plugin-ssh-workspace-0.3.0.tgz
 ```
 
 ### 3. Official Desktop app (Settings page)
@@ -98,6 +98,14 @@ Arbitrary flags are not accepted inline (e.g. `-x` gives a clear error). Put adv
   The first command returned the remote `/usr/bin/python3` and Python 3.9.6, not a Windows interpreter. If the project uses conda or another venv, use its absolute remote path or source the remote environment first. Relative paths of `read`/`write`/`edit` also resolve in the selected remote directory.
 - `grep`, `sed`, `awk`, `find`, etc. typed inside a remote `bash` command are programs of the **remote OS** and follow its dialect: macOS ships BSD `grep`/`sed`, which differ from GNU tools in some flags (BSD `grep` typically lacks `-P`). Windows PowerShell cmdlets and `findstr` do not apply remotely; prefer DSH's `grep`/`glob` tools or portable POSIX syntax.
 
+### v0.3.0: bidirectional cross-platform support
+
+- **Platform-adaptive probing**: the SSH probe first runs POSIX commands (`printf` / `uname` / `$HOME`); if SSH connected but the remote command failed, it retries with `powershell.exe -EncodedCommand` and reads `COMPUTERNAME`, `OSVersion`, `PROCESSOR_ARCHITECTURE`, `USERPROFILE` to detect `win32` / x64 / arm64 / ia32. Auth, DNS, refused, host-key and timeout failures never trigger the fallback.
+- **Per-platform runtime context**: the first time an execution host is selected, the plugin gets its real platform via `capabilities()` in the background and caches it. macOS/Linux gets `bash`, POSIX paths and `<venv>/bin/python` guidance; Windows gets `remote_powershell`, `C:\...` paths, `$env:NAME` and `<venv>\Scripts\python.exe`; while unknown, both rule sets are described in that request and the next request gets the precise one. No remote host is assumed to be POSIX.
+- **Remote Windows PowerShell tool**: `remote_powershell` (`lib/remote-powershell.js`) runs `powershell.exe -NoLogo -NoProfile -NonInteractive -Command …` (falling back to `pwsh.exe`) inside the selected Windows remote daemon. This gives macOS/Linux → Windows and Windows → Windows a remote shell entry point. Foreground only; relative `workdir` resolves remotely; requires a full-access session (Windows remote daemons have no sandbox runner); on a POSIX remote it tells the model to use `bash`.
+- macOS/Linux → macOS/Linux keeps using DSH's built-in remote-aware `bash`; Windows → macOS/Linux keeps the official `bash` mounted by v0.2.0. The plugin does not mount a duplicate `bash` on non-Windows hosts.
+- **Verification boundary**: adaptive probing and the macOS regression passed locally. `remote_powershell` passed plugin mounting and syntax/unit checks, but this environment has neither a login-capable Windows OpenSSH server nor a real Mac/Linux machine for testing the Windows destination. Real Windows remote handshake/PowerShell execution is therefore implemented but not yet verified on live machines and must not be reported as tested.
+
 ## Connection detection and validation
 
 1. **Parse input (no network)**: addresses and `ssh` commands are parsed into structured fields and translated into a controlled OpenSSH Host block. The raw string is never passed to a shell. Alias, port, option names and values are validated against injection.
@@ -125,7 +133,7 @@ Failures report the stage (`input`, `SSH`, `DSH execution host`, `registration`,
 | `ssh-workspace-bash` | `@deepseek-ai/dsh-tool-bash` | Enabled on Windows only; provides the remote-aware non-persistent `bash` tool and its `bash -c` semantics. Not mounted twice on POSIX hosts where it already exists |
 | `client-ui-exec-host` | `@deepseek-ai/dsh-client-ui-exec-host` | New-session host option, remote directory browser, Environment panel row |
 
-`tool-exec-host` sets `allowHostSwitch: true`: the built-in runtime context shows the selected host and directory and adds `list_host` / `change_host`. The plugin's own `systemPrompt.context` additionally explains that the remote POSIX environment, PATH and Python/venv belong to the remote host, and when to use `bash` versus `pwsh`.
+`tool-exec-host` sets `allowHostSwitch: true`: the built-in runtime context shows the selected host and directory and adds `list_host` / `change_host`. The plugin's own `systemPrompt.context` describes the POSIX or Windows path, PATH and Python/venv rules for the remote host's real platform, and when to use `bash`, `remote_powershell` or local `pwsh`.
 
 **Electron vs official Node V8 compatibility**: on DSH Desktop 0.3.0-rc.5, Electron 44.11.5 embeds Node reporting `v24.22.3` but V8 15.2, whose `node:v8` serialization format byte is `ff 10` (version 16). Official Node 24.22.3 / 26.13.1 use V8 13.6 / 14.6 with `ff 0f` (version 15). The execution-host protocol serializes every frame directly; older V8 rejects newer frames with `invalid or unsupported version`. When `lib/v8-compat.js` sees native format 16 on the **host**, it lowers the header of `serialize` output to 15 and calls `syncBuiltinESMExports()` (the newer host natively reads older replies). Tested: host-produced format-16 payloads with the downgraded header deserialize on official Node 24/26 for plain objects, arrays, Map/Set, Date, Error, RegExp, ArrayBuffer/Uint8Array and other protocol data. Therefore **no remote shim or wrapper is needed**, and no DSH installation file is modified. Other native formats are untouched; future DSH/Node upgrades require re-validation.
 
@@ -138,7 +146,7 @@ Failures report the stage (`input`, `SSH`, `DSH execution host`, `registration`,
 
 ## Known limitations
 
-- **Only POSIX remotes are verified** (macOS / Linux). The official execution-host packages support native Windows PowerShell destinations, but this plugin's probe/validation targets a POSIX shell; Windows destinations are unverified.
+- **POSIX remotes are verified; the Windows-remote code path is implemented but not live-tested.** Official execution-host packages support native Windows PowerShell destinations; v0.3.0 adds adaptive probing, platform context and the `remote_powershell` tool, but this environment lacks a login-capable Windows SSH target and a Mac/Linux host, so handshake, Node bootstrap and PowerShell execution still need validation on real combinations.
 - **The file tree, terminals and diff panels still show local content**; session logs, the model and the Web UI stay local. Only execution-host-aware tools run remotely; `pwsh`, persistent shells and other non-remote-aware tools fail with `HOST_UNSUPPORTED` and can be used after switching back. The `bash` tool mounted on Windows is for remote POSIX hosts only; local calls are guarded and should use `pwsh`.
 - One execution host per session; sessions that used the worktree plugin cannot switch hosts; subagents start locally.
 - In workspace-write / read-only modes, shell commands need a sandbox runner on the remote host (e.g. `bwrap` on Linux), otherwise they fail. Full access runs unconstrained. The tested macOS host reports no sandbox runners, so remote shell commands there require full access (the user's choice); file tools remain fenced by the daemon itself.

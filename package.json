@@ -1,6 +1,6 @@
 {
 	"name": "dsh-plugin-ssh-workspace",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "DSH SSH 远程工作区：动态读取当前用户的 OpenSSH 配置，或手动输入地址 / ssh 命令添加主机，测试连接后即可在新建会话时选择该主机与远端目录，让文件、POSIX bash 与远端 Python 环境通过 SSH 在远端运行。SSH remote workspaces for DeepSeek Harness: discover hosts from ~/.ssh/config, add an address or ssh command, test the connection, choose the host and remote folder at session creation, and execute files, POSIX bash and the remote Python environment over SSH.",
 	"license": "MIT",
 	"author": "MerlinShieh",
