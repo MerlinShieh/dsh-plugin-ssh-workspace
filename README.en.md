@@ -2,20 +2,29 @@
 
 English | [中文](README.md)
 
-General-purpose **SSH remote workspaces** for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). When creating a session, choose a host discovered from the current user's OpenSSH configuration, or add one manually by address or `ssh` command. Test the connection first, then pick the host and a remote project directory. The session's files, POSIX `bash` and `run_code` execute on that host over SSH using **that host's own PATH, Python/venv and toolchain**; session logs, the model and the UI stay local.
+General-purpose **SSH remote workspaces** for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). Discover hosts from the current user's OpenSSH configuration, or add one manually by address or `ssh` command. Test the connection first, then add a folder on the remote host as a workspace. Starting with DSH 0.4, create sessions in that remote workspace; its files, POSIX `bash`, remote Windows PowerShell and `run_code` execute on that host over SSH using **that host's own PATH, Python/venv and toolchain** while session logs, the model and the UI stay local.
 
 ![Icon](icon.svg)
+
+## Supported DSH versions
+
+| Plugin version | Declared `engines.dsh` | Notes |
+|---|---|---|
+| **0.4.0 (current)** | `>=0.4.0-rc.1 <0.5.0-0` | Migrated to the DSH 0.4 `exec-host-policy` and remote-workspace flow; installed and reloaded successfully on `0.4.0-rc.1`. Only for DSH 0.4.x |
+| 0.3.0 (historical tag) | `^0.3.0-rc.5` | For DSH 0.3.x: uses the old `tool-exec-host` and new-session option. **Does not load on DSH 0.4.x** |
+
+When present, `engines.dsh` alone decides compatibility. The DSH 0.4 API and workspace flow are incompatible with 0.3, so 0.4.0 is a separate migration rather than a broad range that pretends to support both lines.
 
 ## Features
 
 | Capability | Behaviour |
 |---|---|
-| Dynamic SSH config discovery | Discovers every concrete `Host` alias in the current user's `~/.ssh/config` (including `Include`). No host is hard-coded. Watches changes and hot-updates the new-session menu |
+| Dynamic SSH config discovery | Discovers every concrete `Host` alias in the current user's `~/.ssh/config` (including `Include`). No host is hard-coded. Watches changes and hot-updates the available-host list |
 | Manual address input | `user@host`, `user@host:port`, `ssh://user@host:port`, `[IPv6]:port`, bare hostname |
 | Manual command input | e.g. `ssh -p 2222 -i ~/.ssh/id_ed25519 -l dev -J bastion -o ServerAliveInterval=30 dev@host`; supports `-p`, `-i`, `-l`, `-J`, `-o`, `-4/-6`, `-A`, `-C` and similar common flags |
 | Connection test / validation | First a real non-interactive OpenSSH probe (BatchMode; returns platform/arch/home/latency), then after saving the official execution-host registry performs a DSH daemon-level check (provisions managed Node and the daemon on first use) |
 | Never edits user config | Manual hosts live in `$DSH_HOME/dsh-plugin-ssh-workspace/ssh_config` (with `manual-hosts.json`). The managed file `Include`s your original config; the original is never modified |
-| New-session UI | Reuses the official experimental execution-host option, remote directory browser and Environment panel row; tools are routed to the chosen remote directory |
+| Remote workspace UI (DSH 0.4) | Reuses the official `client-ui-exec-host` “Add folder on another machine” flow, host picker and directory browser; sessions created in that workspace route tool calls to the remote directory |
 | Remote POSIX shell (v0.2.0) | When Windows only exposes local `pwsh`, the plugin automatically mounts the official `bash` tool from the same DSH installation. On a selected remote host `bash` runs `/usr/bin/env bash -c …`, so `python3`, venvs, PATH and `/` paths are the remote ones; the model context explicitly marks the selected host as remote POSIX |
 | Desktop compatibility | Automatically handles the V8 serialization version gap between Electron's embedded Node and official Node, with no remote shim, wrapper or pre-installed Node |
 
@@ -34,7 +43,7 @@ dsh plugin --profile <profile> add "github:MerlinShieh/dsh-plugin-ssh-workspace"
 ### 2. Release tarball (offline / intranet)
 
 ```bash
-dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.3.0/dsh-plugin-ssh-workspace-0.3.0.tgz
+dsh plugin --profile <profile> add https://github.com/MerlinShieh/dsh-plugin-ssh-workspace/releases/download/v0.4.0/dsh-plugin-ssh-workspace-0.4.0.tgz
 ```
 
 ### 3. Official Desktop app (Settings page)
@@ -58,7 +67,7 @@ pnpm add file:D:\path\to\dsh-plugin-ssh-workspace
 - **Available hosts** lists dynamically discovered hosts (badge “from ~/.ssh/config”) and manual hosts (badge “manual”). Every host has a **Test connection** button.
 - **Add SSH host manually**: enter an address or `ssh` command, optionally a custom alias (defaults to a name derived from the hostname, de-duplicated). **Test connection** validates the draft without saving. **Save and enable** first runs the same SSH probe, then saves the manual record and rebuilds the managed config, waits for the official discovery provider to register `ssh-<alias>`, and the UI automatically runs the DSH daemon-level validation.
 - **Delete** (manual hosts only) removes it from the managed config. Hosts from `~/.ssh/config` can only be removed by editing the original file, which this plugin never modifies.
-- Edits to `~/.ssh/config` and its `Include` files are picked up automatically by the new-session menu and Settings list; you can also press **Refresh**.
+- Edits to `~/.ssh/config` and its `Include` files are picked up automatically by the available-host list and Settings list; you can also press **Refresh**.
 
 Example inputs:
 
@@ -73,20 +82,22 @@ ssh -J jump@bastion -o ServerAliveInterval=30 dev@internal.example.com
 
 Arbitrary flags are not accepted inline (e.g. `-x` gives a clear error). Put advanced options (`ProxyCommand`, port forwarding, etc.) into a Host block in `~/.ssh/config` and enter that alias instead.
 
-### 2. Create a session
+### 2. Add a remote workspace and create a session (new in DSH 0.4)
 
-1. **Create a new session** (existing sessions do not gain the option retroactively).
-2. Open the option that showed **Local machine** on the right of the composer; choose the discovered or manual host.
-3. In the directory browser starting at the remote user's home, pick the project directory and click **Open**.
-4. Execution-host-aware tools (`read`, `write`, `edit`, `apply_patch`, `glob`, `grep`, non-persistent `bash`, `run_code`, ...) now run in that remote directory. The **Environment** section in the session panel shows the current host and directory. **`pwsh` and persistent shells are not remote-aware**; see the next section.
-5. Choose **Local machine** in the same option to return to the local host.
+DSH 0.4 removed the `remote-exec-host` option from the new-session composer. A **folder on a host is now a workspace**:
+
+1. Open the **Workspaces** section in the sidebar.
+2. Choose **Add folder on another machine** (the button right after **Add workspace**).
+3. If several execution hosts are registered, choose the target host; in the directory browser pick the remote project directory and confirm.
+4. Create a new session in the newly added remote workspace. Execution-host-aware tools (`read`, `write`, `edit`, `apply_patch`, `glob`, `grep`, non-persistent `bash`, `remote_powershell`, `run_code`, ...) run on the host and directory that own the workspace; the session workspace control marks the host.
+5. To work locally, create a session in an ordinary local workspace. DSH 0.4 local workspaces can no longer switch an existing session's host, and a session's host cannot be chosen or cleared before the first message. `pwsh` and persistent shells are not remote-aware; see the next section.
 
 ### Cross-platform shell tool boundaries
 
 - **Built-in `grep` / `glob` do not depend on a local `grep`**: they are DSH tools executed by the remote daemon. Official `dsh-exec-host-ssh` provisions ripgrep for the remote platform (observed on macOS x64 as `~/.cache/dsh/daemon/rg-1.18.0-darwin-x64`), so a Windows host without `grep`/`rg` still works. Matching rules, path separators and case behaviour follow the remote filesystem.
 - **`bash` is remote-aware, with conditions**: official `dsh-tool-bash` documents that remote calls execute `/usr/bin/env bash -c <command>` and only support POSIX destinations (native Windows destinations fail with `REMOTE_SHELL_UNSUPPORTED`). Remote calls have no streaming/partial output, return only the tail after exit and write no spill file; a timeout does not become a background job; `run_in_background` requires the jobs registry.
 - **`pwsh` and persistent shells are local-only**: official `dsh-tool-pwsh` / `dsh-tool-bash` docs state that `pwsh`, `dsh-tool-bash-persistent` and `dsh-tool-pwsh-persistent` fail with `HOST_UNSUPPORTED` on a non-local execution host. A Windows DSH session typically exposes only the local `pwsh` tool.
-- **v0.2.0 automatically mounts the official non-persistent `bash` tool on Windows** (from the same DSH installation, `@deepseek-ai/dsh-tool-bash`; no extra runtime is downloaded). The plugin also enables `tool-exec-host`'s host-switch context and contributes a remote POSIX prompt: on a selected remote the model sees the host name, remote directory and remote platform semantics, and knows that PATH, Python, venvs, compilers and paths belong to `bash`'s remote host. A mistaken local `bash` call on Windows is denied with advice to use `pwsh`, so Bash text is never handed to PowerShell; a remote `pwsh` call gets an equally clear denial.
+- **Since v0.2.0 the plugin automatically mounts the official non-persistent `bash` tool on Windows** (from the same DSH installation, `@deepseek-ai/dsh-tool-bash`; no extra runtime is downloaded). It contributes remote-platform context: in a remote workspace the model sees the owning host, remote directory and remote platform semantics, and knows that PATH, Python, venvs, compilers and paths belong to `bash`'s remote host. A mistaken local `bash` call on Windows is denied with advice to use `pwsh`, so Bash text is never handed to PowerShell; a remote `pwsh` call gets an equally clear denial.
 - Therefore, from Windows to a remote Mac:
 
   ```python
@@ -129,11 +140,11 @@ Failures report the stage (`input`, `SSH`, `DSH execution host`, `registration`,
 | `ssh-workspace-host` | this plugin's `lib/index.js` | Settings API, parsing/validation, managed config, V8 frame compatibility |
 | `exec-host` | `@deepseek-ai/dsh-exec-host` | Execution-host registry and remote daemon connections |
 | `exec-host-ssh-config` | `@deepseek-ai/dsh-exec-host-ssh-config` | Watches managed + user configs and dynamically registers/removes SSH hosts |
-| `tool-exec-host` | `@deepseek-ai/dsh-tool-exec-host` | Routes execution-host-aware tools to the session's selected host/directory |
+| `exec-host-policy` | `@deepseek-ai/dsh-exec-host-policy` | DSH 0.4 name of `tool-exec-host`: limits a session's allowed execution hosts and routes tools; the old `allowHostSwitch` setting was removed |
 | `ssh-workspace-bash` | `@deepseek-ai/dsh-tool-bash` | Enabled on Windows only; provides the remote-aware non-persistent `bash` tool and its `bash -c` semantics. Not mounted twice on POSIX hosts where it already exists |
-| `client-ui-exec-host` | `@deepseek-ai/dsh-client-ui-exec-host` | New-session host option, remote directory browser, Environment panel row |
+| `client-ui-exec-host` | `@deepseek-ai/dsh-client-ui-exec-host` | Remote workspaces (“Add folder on another machine”), host picker, directory browser and Environment panel row; configured with the DSH 0.4 `workspaces` directory |
 
-`tool-exec-host` sets `allowHostSwitch: true`: the built-in runtime context shows the selected host and directory and adds `list_host` / `change_host`. The plugin's own `systemPrompt.context` describes the POSIX or Windows path, PATH and Python/venv rules for the remote host's real platform, and when to use `bash`, `remote_powershell` or local `pwsh`.
+The plugin's own `systemPrompt.context` reads the session's current host through DSH 0.4's `ctx.execHostPolicy.currentHost(agent.session)`: local returns `{ kind: 'local' }` and injects nothing; a remote workspace returns `{ kind: 'exec-host', id, cwd }` and the context describes the POSIX or Windows path, PATH and Python/venv rules for the real platform plus when to use `bash`, `remote_powershell` or local `pwsh`.
 
 **Electron vs official Node V8 compatibility**: on DSH Desktop 0.3.0-rc.5, Electron 44.11.5 embeds Node reporting `v24.22.3` but V8 15.2, whose `node:v8` serialization format byte is `ff 10` (version 16). Official Node 24.22.3 / 26.13.1 use V8 13.6 / 14.6 with `ff 0f` (version 15). The execution-host protocol serializes every frame directly; older V8 rejects newer frames with `invalid or unsupported version`. When `lib/v8-compat.js` sees native format 16 on the **host**, it lowers the header of `serialize` output to 15 and calls `syncBuiltinESMExports()` (the newer host natively reads older replies). Tested: host-produced format-16 payloads with the downgraded header deserialize on official Node 24/26 for plain objects, arrays, Map/Set, Date, Error, RegExp, ArrayBuffer/Uint8Array and other protocol data. Therefore **no remote shim or wrapper is needed**, and no DSH installation file is modified. Other native formats are untouched; future DSH/Node upgrades require re-validation.
 
@@ -150,11 +161,18 @@ Failures report the stage (`input`, `SSH`, `DSH execution host`, `registration`,
 - **The file tree, terminals and diff panels still show local content**; session logs, the model and the Web UI stay local. Only execution-host-aware tools run remotely; `pwsh`, persistent shells and other non-remote-aware tools fail with `HOST_UNSUPPORTED` and can be used after switching back. The `bash` tool mounted on Windows is for remote POSIX hosts only; local calls are guarded and should use `pwsh`.
 - One execution host per session; sessions that used the worktree plugin cannot switch hosts; subagents start locally.
 - In workspace-write / read-only modes, shell commands need a sandbox runner on the remote host (e.g. `bwrap` on Linux), otherwise they fail. Full access runs unconstrained. The tested macOS host reports no sandbox runners, so remote shell commands there require full access (the user's choice); file tools remain fenced by the daemon itself.
-- Manual hosts appear in the new-session menu under their alias (derived from hostname by default). Editing a saved manual host is not supported; delete and re-add it.
-- Official execution-host packages are still experimental in DSH 0.3.0-rc.5; host or protocol upgrades may require adaptation.
+- Manual hosts appear under their alias (derived from hostname by default) in the DSH 0.4 “Add folder on another machine” host picker. Editing a saved manual host is not supported; delete and re-add it.
+- Official execution-host packages are still experimental in DSH 0.4.0-rc.1; host or protocol upgrades may require adaptation. This plugin's 0.4.0 version is verified only on `0.4.0-rc.1` and makes no claim about future 0.5.x.
 - **Not exercised by real clicks**: automated verification covered settings registration, the complete host-side flow and remote execution; a real mouse click / screenshot in the Desktop window was not performed automatically. Check the rendered Settings page visually.
 
-## Verification record (2026-12-26)
+## DSH 0.4.0-rc.1 migration verification (2026-12-27)
+
+- `Runtime.getVersion` returned `0.4.0-rc.1`; official guides `v0.3.0-rc.3/exec-host-policy-rename` and `exec-host-workspaces` were checked.
+- `cordis.patch.yml` replaces `@deepseek-ai/dsh-tool-exec-host` / `tool-exec-host` with `@deepseek-ai/dsh-exec-host-policy` / `exec-host-policy`, removes the deleted `allowHostSwitch`, and adds `workspaces: !!js dshPath('data', 'client-ui-exec-host', 'workspaces')` to `client-ui-exec-host`.
+- `lib/index.js` injects `execHostPolicy`; its context callback uses `ctx.execHostPolicy.currentHost(agent.session)` with `kind === 'exec-host'`, `id` and `cwd`. The other used APIs (`execHosts.define/list/handle/capabilities`, `execution.host`, `systemPrompt.context`, `tools.guard`) were checked present in 0.4.0-rc.1.
+- `plugin_manager set_bundle('dsh-plugin-ssh-workspace', enabled=true)` returned `application: applied`, `warnings: []`; `list_bundles` showed version `0.4.0`, `enabled: true`, rows `ssh-workspace-host`, `exec-host`, `exec-host-ssh-config`, `exec-host-policy`, `ssh-workspace-bash`, `client-ui-exec-host`; `cordis_inspect` showed settings slot `settings.section` occupants `ssh-workspace` and `restart-control` both `active`. A real GUI click through the remote-workspace flow and a fresh remote tool invocation were not performed here and remain to be confirmed on the live UI. The old 0.3.0 record is kept below as history.
+
+## Historical verification record (DSH 0.3.0-rc.5, 2026-12-26)
 
 - Environment: DSH Desktop `0.3.0-rc.5` (Electron 44.11.5) on Windows; LAN macOS x86_64 (`Darwin 25.6.0`, OpenSSH alias `mac`).
 - `plugin_manager install_bundle` returned `application: applied`; `cordis_inspect` showed settings slot `ssh-workspace` (order 65) active and new-session option `remote-exec-host` active.
